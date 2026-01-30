@@ -1,0 +1,312 @@
+version: "3.9"
+
+#############################
+#  SHARDED-&-REPLICATED DB  #
+#############################
+services:
+  # ---------------- CONFIG-SERVER REPLICA SET ----------------
+  mongocfg1:
+    image: mongo:7
+    command: ["mongod","--configsvr","--replSet","cfgReplSet","--port","27019"]
+    volumes: [mongo_cfg1_data:/data/db]
+    networks: [iot-network]
+
+  mongocfg2:
+    image: mongo:7
+    command: ["mongod","--configsvr","--replSet","cfgReplSet","--port","27019"]
+    volumes: [mongo_cfg2_data:/data/db]
+    networks: [iot-network]
+
+  mongocfg3:
+    image: mongo:7
+    command: ["mongod","--configsvr","--replSet","cfgReplSet","--port","27019"]
+    volumes: [mongo_cfg3_data:/data/db]
+    networks: [iot-network]
+
+  # ---------------- SHARD 1 (replica set) ----------------
+  shard1a:
+    image: mongo:7
+    command: ["mongod","--shardsvr","--replSet","shard1RS","--port","27018"]
+    volumes: [shard1a_data:/data/db]
+    networks: [iot-network]
+
+  shard1b:
+    image: mongo:7
+    command: ["mongod","--shardsvr","--replSet","shard1RS","--port","27018"]
+    volumes: [shard1b_data:/data/db]
+    networks: [iot-network]
+
+  shard1c:
+    image: mongo:7
+    command: ["mongod","--shardsvr","--replSet","shard1RS","--port","27018"]
+    volumes: [shard1c_data:/data/db]
+    networks: [iot-network]
+
+  # ---------------- SHARD 2 (replica set) ----------------
+  shard2a:
+    image: mongo:7
+    command: ["mongod","--shardsvr","--replSet","shard2RS","--port","27018"]
+    volumes: [shard2a_data:/data/db]
+    networks: [iot-network]
+
+  shard2b:
+    image: mongo:7
+    command: ["mongod","--shardsvr","--replSet","shard2RS","--port","27018"]
+    volumes: [shard2b_data:/data/db]
+    networks: [iot-network]
+
+  shard2c:
+    image: mongo:7
+    command: ["mongod","--shardsvr","--replSet","shard2RS","--port","27018"]
+    volumes: [shard2c_data:/data/db]
+    networks: [iot-network]
+
+  # ---------------- ROUTER (mongos) ----------------
+  mongo:
+    image: mongo:7
+    # Wait for the config servers to elect a primary, then start mongos
+    command: >
+      bash -c "sleep 15 &&
+      mongos --configdb cfgReplSet/mongocfg1:27019,mongocfg2:27019,mongocfg3:27019
+             --bind_ip_all"
+    ports:
+      - "27017:27017"           # expose for local tools
+    depends_on:
+      - mongocfg1
+      - mongocfg2
+      - mongocfg3
+      - shard1a
+      - shard1b
+      - shard1c
+      - shard2a
+      - shard2b
+      - shard2c
+    networks: [iot-network]
+
+  # ---------------- ONCE-OFF INITIALISER ----------------
+  mongo-init:
+    image: mongo:7
+    volumes:
+      - ./mongo-init.sh:/docker-entrypoint-initdb.d/mongo-init.sh:ro
+    entrypoint: ["bash","/docker-entrypoint-initdb.d/mongo-init.sh"]
+    depends_on:
+      - mongo
+    networks: [iot-network]
+
+  #############################
+  #  EXISTING STACK (UNCHANGED)
+  #############################
+  postgres:
+    container_name: postgres
+    image: postgres:latest
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: rules
+    restart: always
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - iot-network
+
+
+  rabbitmq:
+    image: rabbitmq:3.9-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    restart: on-failure
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: "guest"
+      RABBITMQ_DEFAULT_PASS: "guest"
+    networks:
+      - iot-network
+
+  # ======== iot-controller =========
+  iot-controller:
+    image: 20is103/st-backend-iot-controller:latest
+    ports:
+      - "8082:8082"
+    depends_on:
+      - mongo
+      #      - postgres
+      - rabbitmq
+    networks:
+      - iot-network
+    volumes:
+      - iot_controller:/iot-controller
+    deploy:
+      replicas: 5
+      restart_policy:
+        condition: on-failure
+
+  # ======== rule-engine =========
+  rule-engine:
+    image: 20is103/st-backend-rule-engine:latest
+    ports:
+      - "8081:8081"
+    depends_on:
+      - mongo
+      #      - postgres
+      - rabbitmq
+      - iot-controller
+      - logstash
+    networks:
+      - iot-network
+    volumes:
+      - rule_engine:/rule-engine
+    deploy:
+      replicas: 5
+      restart_policy:
+        condition: on-failure
+
+  # ======== data-simulator =========
+  data-simulator:
+    image: 20is103/st-backend-data-simulator:latest
+    volumes:
+      - data_simulator:/data-simulator
+    ports:
+      - "8083:8083"
+    depends_on:
+      - iot-controller
+    networks:
+      - iot-network
+
+  # ======== Elasticsearch =========
+  elasticsearch:
+    image: elasticsearch:7.17.18
+    container_name: elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    ports:
+      - "9200:9200"
+    networks:
+      - iot-network
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+
+  # ======== Kibana =========
+  kibana:
+    image: kibana:7.17.18
+    container_name: kibana
+    depends_on:
+      - elasticsearch
+    environment:
+      ELASTICSEARCH_HOSTS: "http://elasticsearch:9200"
+    ports:
+      - "5601:5601"
+    networks:
+      - iot-network
+
+  # ======== Logstash =========
+  logstash:
+    image: logstash:7.17.18
+    container_name: logstash
+    depends_on:
+      - elasticsearch
+    networks:
+      - iot-network
+    ports:
+      - "5044:5044"
+      - "5000:5000"
+      - "12201:12201/udp"
+    volumes:
+      - ./elk/logstash/pipeline:/usr/share/logstash/pipeline
+
+
+  # ======== Prometheus =========
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+    depends_on:
+      - mongo
+      #      - postgres
+      - rabbitmq
+    logging:
+      driver: none
+    networks:
+      - iot-network
+
+  # ======== Grafana =========
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - iot-network
+    depends_on:
+      - prometheus
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+    logging:
+      driver: none
+
+  tsung:
+    build:
+      context: ./tsung
+      dockerfile: Dockerfile
+    image: tsung:latest
+    ports:
+      - "8091:8091"
+    depends_on:
+      - iot-controller
+    volumes:
+      - ./tsung/config:/tsung/config
+      - ./tsung/log:/root/.tsung/log
+    entrypoint: [ "sleep", "infinity" ]
+    networks:
+      - iot-network
+
+  redis:
+    image: redis:latest
+    ports:
+      - "6379:6379"
+    restart: on-failure
+    networks: [iot-network]
+
+#############################
+#  NETWORKS & VOLUMES
+#############################
+networks:
+  iot-network:
+
+volumes:
+  # Mongo cluster
+  mongo_cfg1_data:
+  mongo_cfg2_data:
+  mongo_cfg3_data:
+  shard1a_data:
+  shard1b_data:
+  shard1c_data:
+  shard2a_data:
+  shard2b_data:
+  shard2c_data:
+  # Existing stack
+  mongo_data:            # kept for compatibility; unused by new cluster
+  postgres_data:
+  rabbitmq_data:
+  iot_controller:
+  rule_engine:
+  data_simulator:
+  logs_data:
+  grafana_data:
+  es_data:

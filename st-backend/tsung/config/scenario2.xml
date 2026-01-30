@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<!DOCTYPE tsung SYSTEM "/usr/local/share/tsung/tsung-1.0.dtd">
+<tsung loglevel="notice" dumptraffic="false">
+    <clients>
+        <client host="localhost" use_controller_vm="true" maxusers="10000"/>
+    </clients>
+
+    <servers>
+        <server host="iot-controller" port="8082" type="tcp"/>
+    </servers>
+
+    <load>
+        <arrivalphase phase="1" duration="10" unit="second">
+            <users maxnumber="100" arrivalrate="100" unit="second"/>
+        </arrivalphase>
+    </load>
+
+    <sessions>
+        <session name="send-data" probability="100" type="ts_http">
+            <for from="1" to="120" incr="1" var="iteration">
+                <setdynvars sourcetype="random_number" start="1" end="999999999">
+                    <var name="stockId"/>
+                </setdynvars>
+                <request subst="true">
+                    <http url="/api/messages"
+                          method="POST"
+                          version="1.1"
+                          content_type="application/json"
+                          contents_from_file="/tsung/config/body.json"/>
+                </request>
+                <thinktime value="1"/>
+            </for>
+        </session>
+    </sessions>
+</tsung>

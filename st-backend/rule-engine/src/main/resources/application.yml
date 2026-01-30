@@ -1,0 +1,55 @@
+logging:
+  level:
+    com:
+      example:
+        ruleengine: DEBUG
+server:
+  port: 8081
+spring:
+  datasource:
+    url: jdbc:postgresql://postgres:5432/rules
+#    url: jdbc:postgresql://postgres-master:5432/rules
+    username: postgres
+    password: postgres
+#    url: jdbc:postgresql://localhost:5432/rules
+#    username: postgres
+#    password: password
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+  rabbitmq:
+    dynamic: true          # create queues/exchanges if missing
+    listener:
+      simple:
+        queue-names: iotQueue
+
+#spring.rabbitmq.host: localhost
+spring.rabbitmq.host: rabbitmq
+spring.rabbitmq.port: 5672
+spring.rabbitmq.username: guest
+spring.rabbitmq.password: guest
+
+management:
+  server:
+    port: 8081
+  endpoints:
+    web:
+      exposure:
+        include:
+          - health
+          - prometheus
+          - info
+  endpoint:
+    prometheus:
+      enabled: true
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        all: true

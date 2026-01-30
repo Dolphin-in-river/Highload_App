@@ -1,0 +1,96 @@
+services:
+  # -------------------- DATA STORES --------------------
+  mongo:
+    image: mongo
+    volumes: [mongo_data:/data/db]
+    networks: [iot-network]
+
+  postgres:
+    image: postgres:latest
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: rules
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d rules"]
+      interval: 5s
+      retries: 5
+      start_period: 10s
+    networks: [iot-network]
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    restart: on-failure
+    volumes: [rabbitmq_data:/var/lib/rabbitmq]
+    networks: [iot-network]
+
+  # -------------------- APP CONTAINERS --------------------
+  iot-controller:
+    build: { context: ./iot-controller }
+    volumes: [iot_controller:/iot_controller, logs_data:/var/log]
+    depends_on: [mongo, rabbitmq, rule-engine]
+    networks: [iot-network]
+
+  rule-engine:
+    build: { context: ./rule-engine }
+    environment:
+      SPRING_DATA_MONGODB_URI: mongodb://mongo:27017/iot
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: guest
+      SPRING_RABBITMQ_PASSWORD: guest
+      # optional but nice:
+      SPRING_RABBITMQ_LISTENER_SIMPLE_MISSING_QUEUES_FATAL: "false"
+    depends_on:
+      rabbitmq:
+        condition: service_started
+      mongo:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    networks: [ iot-network ]
+
+  data-simulator:
+    build: { context: ./data-simulator }
+    restart: on-failure
+    volumes: [data_simulator:/data_simulator, logs_data:/var/log]
+    depends_on: [iot-controller]
+    networks: [iot-network]
+
+  # -------------------- TSUNG --------------------
+  tsung:
+    build: ./tsung           # если Dockerfile уже содержит ENTRYPOINT ["tsung"]
+    image: tsung:latest
+    command: >
+      -f /tsung/config/${SCENARIO:-scenario1.xml}
+      -l /root/.tsung/log
+      start                  # запустит тест и сразу выйдет
+    restart: "no"            # важный момент!
+    environment:
+      ERL_FLAGS: "+K true +A 64"
+    mem_limit: 4g            # ← подберите под ваш хост
+    memswap_limit: 4g
+    # или, если используете compose-v2:
+    # deploy:
+    #   resources:
+    #     limits:
+    #       memory: 4g
+    depends_on: [ iot-controller ]
+    volumes:
+      - ./tsung/config:/tsung/config
+      - ./tsung/log:/root/.tsung/log
+    networks: [ iot-network ]
+
+
+# -------------------- NETWORK / VOLUMES --------------------
+networks:
+  iot-network:
+
+volumes:
+  mongo_data:
+  postgres_data:
+  rabbitmq_data:
+  iot_controller:
+  rule_engine:
+  data_simulator:
+  logs_data:

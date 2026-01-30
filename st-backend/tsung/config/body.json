@@ -1,0 +1,7 @@
+{
+  "stockId":1,
+  "operationType":"BUY",
+  "operationCost":12424,
+  "shareAmount":777,
+  "timestamp":1736806382202
+}
